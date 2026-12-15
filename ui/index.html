@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Playwright Studio</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>▶ Playwright Studio</h1>
+  <span id="status" class="pill idle">idle</span>
+</header>
+
+<main>
+  <aside>
+    <h2>Workflows</h2>
+    <ul id="wfList"></ul>
+    <button id="newBtn">+ New workflow</button>
+    <h2>Recent runs</h2>
+    <ul id="runList"></ul>
+  </aside>
+
+  <section id="editor">
+    <div class="row">
+      <input id="wfName" placeholder="workflow-name">
+      <button id="saveBtn">Save</button>
+      <button id="delBtn" class="danger">Delete</button>
+    </div>
+    <div class="row">
+      <select id="stepType"></select>
+      <button id="addStep">+ Add step</button>
+      <button id="fmtBtn">Format</button>
+    </div>
+    <textarea id="json" spellcheck="false"></textarea>
+    <div id="jsonErr" class="err"></div>
+    <div class="row">
+      <label><input type="checkbox" id="headless" checked> Headless (live screen tabeo dekha jay)</label>
+      <button id="runBtn" class="primary">▶ Run</button>
+    </div>
+  </section>
+
+  <section id="live">
+    <div class="row">
+      <button id="pauseBtn" disabled>⏸ Pause</button>
+      <button id="resumeBtn" disabled>⏵ Resume</button>
+      <button id="stopBtn" class="danger" disabled>⏹ Stop</button>
+      <span id="hint" class="hint"></span>
+    </div>
+    <div class="screen">
+      <canvas id="screen" width="1280" height="720" tabindex="0"></canvas>
+      <div id="noScreen">Run korle live screen ekhane dekhabe</div>
+    </div>
+    <h3>Steps</h3>
+    <div id="steps" class="log"></div>
+    <h3>Files</h3>
+    <div id="files"></div>
+    <h3>Result preview</h3>
+    <div id="preview" class="tablewrap"></div>
+  </section>
+</main>
+<script src="app.js"></script>
+</body>
+</html>
