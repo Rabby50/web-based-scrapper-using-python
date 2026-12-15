@@ -6,6 +6,7 @@ from datetime import datetime
 
 from playwright.async_api import async_playwright
 
+from .autoscrape import auto_scrape as detect_and_export
 from .config import MAX_PARALLEL, RUNS, SESSIONS
 from .control import RunCancelled, RunControl
 from .executor import Executor
@@ -113,8 +114,15 @@ class Run:
                 await self.page.keyboard.type(str(ev["text"]))
             elif t == "key":
                 await self.page.keyboard.press(str(ev["key"]))
+            elif t == "scrape":
+                # Smart Scrape: human navigated here, now auto-detect + export.
+                # Background task so the WS loop keeps receiving input.
+                asyncio.create_task(self.auto_scrape(ev.get("candidate")))
         except Exception:
             pass
+
+    async def auto_scrape(self, candidate=None):
+        return await detect_and_export(self, candidate)
 
     # ---------- live screen ----------
     async def start_screencast(self):

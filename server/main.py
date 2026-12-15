@@ -1,3 +1,4 @@
+import asyncio
 import json
 import re
 from pathlib import Path
@@ -102,6 +103,17 @@ async def resume(run_id: str):
 @app.post("/api/runs/{run_id}/cancel")
 async def cancel(run_id: str):
     get_run(run_id).cancel()
+    return {"ok": True}
+
+
+class ScrapeReq(BaseModel):
+    candidate: int | None = None
+
+
+@app.post("/api/runs/{run_id}/scrape")
+async def scrape(run_id: str, req: ScrapeReq | None = None):
+    """Smart Scrape: auto-detect structured data on the current (human-navigated) page."""
+    asyncio.create_task(get_run(run_id).auto_scrape(req.candidate if req else None))
     return {"ok": True}
 
 

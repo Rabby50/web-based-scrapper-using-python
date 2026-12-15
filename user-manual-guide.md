@@ -645,6 +645,24 @@ Outputs land in `data/runs/<id>/` (`results.json`, CSV/XLSX, screenshots) — do
 - **Live screen** is Chromium-only (CDP screencast). It shows the *first* page/tab of the run; popups/new tabs are a known Phase-2 limitation.
 - **Headless + live screen:** both work together — you can watch a headless run in the canvas and take over during `human_pause` without any visible window.
 
+### 7.1 Smart Scrape — you click, the machine extracts (no selectors needed)
+
+For pages where *you* know where to click but don't want to write selectors: navigate by hand,
+then let the detector find the structured data for you.
+
+1. Workflow reaches the login/dynamic part with a `human_pause` step (or you **⏸ Pause** a running job).
+2. In the live screen, click/scroll/type through the buttons yourself (remote input works while paused) until the final data page is showing. Scroll to load lazy items first.
+3. Press **🔎 Scrape this page**. The detector (`server/autoscrape.py`) scans the rendered page and picks the best structured block:
+   - **Tables** — header row + data rows.
+   - **Repeated lists/cards** — sibling groups (≥3 items) sharing a shape; fields = text inside each item, link `href`s and image `src`s (made absolute). Truncated link text is healed from the `title` attribute when present.
+   - Scoring prefers field-rich main-content groups (product cards, posts, rows) and penalises sidebar/navigation/link-only menus. Top 5 candidates are returned; if the wrong block was picked, click its **candidate chip** (`#2 list · 20 rows · …`) under the screen to re-scrape with that one.
+4. Results preview fills instantly; `scraped.csv` + `scraped.xlsx` are saved in the run folder (also in `results.json` under `scraped`). Caps: 500 rows × 20 columns per scrape.
+5. **⏵ Resume** continues the workflow after the pause (or **⏹ Stop** if the scrape was the whole job).
+
+Try it now: load **`smart-scrape-demo`** workflow → Run → on the books page press **Scrape this page** → 20 books in CSV/XLSX, zero selectors written. (Verified live: product card list scored top over the sidebar category menu.)
+
+> **Honest limits:** column names are heuristic (class names like `price_color`, duplicates like `a_href_2`, occasional button text like `Add to basket`). Smart Scrape is for *quick harvesting* of the page you're looking at. When you need exact clean columns, take the detected structure as a map and write an `extract_list` step (§5.5) — or click through once with Smart Scrape to learn what data exists, then automate that path properly.
+
 ---
 
 ## 8. Pattern library (copy-adapt for any site)

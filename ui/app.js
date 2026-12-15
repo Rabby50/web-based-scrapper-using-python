@@ -92,10 +92,11 @@ function setStatus(st, reason) {
   $("pauseBtn").disabled = st !== "running";
   $("resumeBtn").disabled = !["paused", "waiting_human"].includes(st);
   $("stopBtn").disabled = !(live || st === "queued");
+  $("scrapeBtn").disabled = !["paused", "waiting_human"].includes(st);
   $("runBtn").disabled = live || st === "queued";
   $("hint").textContent =
-    st === "waiting_human" ? `${reason || "Manual action needed"} → screen-e click/type koro, tarpor Resume.` :
-    st === "paused" ? "Paused. Screen-e click/scroll/type kore control nite paro." : "";
+    st === "waiting_human" ? `${reason || "Manual action needed"} → screen-e click/type kore final page-e jao, tarpor 🔎 Scrape this page.` :
+    st === "paused" ? "Paused. Screen-e click/scroll kore final page-e jao, tarpor 🔎 Scrape this page — ba Resume." : "";
 }
 
 // ---------- live websocket ----------
@@ -109,6 +110,7 @@ function connect(id) {
 function onSnapshot(m) {
   S.vp = m.viewport || S.vp; canvas.width = S.vp.width; canvas.height = S.vp.height;
   $("steps").replaceChildren(); S.stepEls = {}; $("noScreen").style.display = "grid";
+  $("candRow").replaceChildren();
   (m.logs || []).forEach(handle);
   setStatus(m.status); renderFiles(m.files || []);
   if (FINAL.includes(m.status)) loadPreview();
@@ -118,6 +120,26 @@ function handle(m) {
   else if (m.type === "step") renderStep(m);
   else if (m.type === "status") setStatus(m.status, m.reason);
   else if (m.type === "finished") { setStatus(m.status); renderFiles(m.files || []); loadPreview(); loadRuns(); if (m.error) showErr("Run error: " + m.error); }
+  else if (m.type === "scrape_result") onScrape(m);
+}
+function onScrape(m) {
+  if (m.error) { $("hint").textContent = m.error; return; }
+  $("hint").textContent = `🔎 Scraped ${m.count} rows (${m.source}) → scraped.csv / scraped.xlsx saved. Press Resume to continue, or pick another candidate below.`;
+  renderPreviewRows(m.preview || []);
+  renderFiles(m.files || []);
+  renderCandChips(m);
+}
+function renderCandChips(m) {
+  const row = $("candRow");
+  row.replaceChildren();
+  (m.candidates || []).forEach((c, i) => {
+    const b = document.createElement("button");
+    b.className = "chip" + (i === m.candidate ? " active" : "");
+    b.textContent = `#${i + 1} ${c.source} · ${c.count} rows · ${c.columns.slice(0, 3).join(", ")}`;
+    b.title = c.parent;
+    b.onclick = () => send({ type: "scrape", candidate: i });
+    row.appendChild(b);
+  });
 }
 function drawFrame(b64) {
   const img = new Image();
@@ -143,17 +165,23 @@ async function loadPreview() {
     const data = await api(`/api/runs/${S.runId}/files/results.json`);
     const key = Object.keys(data).find((k) => Array.isArray(data[k]));
     if (!key || !data[key].length) return;
-    const rows = data[key].slice(0, 50), cols = Object.keys(rows[0]);
-    const t = document.createElement("table");
-    t.innerHTML = "<thead><tr></tr></thead><tbody></tbody>";
-    cols.forEach((c) => { const th = document.createElement("th"); th.textContent = c; t.tHead.rows[0].appendChild(th); });
-    rows.forEach((r) => { const tr = t.tBodies[0].insertRow(); cols.forEach((c) => { tr.insertCell().textContent = r[c] ?? ""; }); });
-    $("preview").appendChild(t);
+    renderPreviewRows(data[key].slice(0, 50));
   } catch { /* results.json nai */ }
+}
+function renderPreviewRows(rows) {
+  $("preview").replaceChildren();
+  if (!rows.length) return;
+  const cols = Object.keys(rows[0]);
+  const t = document.createElement("table");
+  t.innerHTML = "<thead><tr></tr></thead><tbody></tbody>";
+  cols.forEach((c) => { const th = document.createElement("th"); th.textContent = c; t.tHead.rows[0].appendChild(th); });
+  rows.forEach((r) => { const tr = t.tBodies[0].insertRow(); cols.forEach((c) => { tr.insertCell().textContent = r[c] ?? ""; }); });
+  $("preview").appendChild(t);
 }
 
 // ---------- remote control (canvas) ----------
 const send = (o) => S.ws && S.ws.readyState === 1 && S.ws.send(JSON.stringify(o));
+$("scrapeBtn").onclick = () => send({ type: "scrape" });
 const pos = (e) => { const r = canvas.getBoundingClientRect(); return { x: (e.clientX - r.left) * S.vp.width / r.width, y: (e.clientY - r.top) * S.vp.height / r.height }; };
 canvas.addEventListener("click", (e) => { canvas.focus(); send({ type: "click", ...pos(e) }); });
 canvas.addEventListener("wheel", (e) => { e.preventDefault(); send({ type: "scroll", dy: e.deltaY }); }, { passive: false });
