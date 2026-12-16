@@ -22,6 +22,9 @@ ul { list-style: none; margin: 0; padding: 0; }
 li { padding: 6px 8px; border-radius: 6px; cursor: pointer; font-size: 13px;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 li:hover { background: var(--bg); }
+#runList li { display: flex; align-items: center; gap: 6px; }
+#runList li span { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+.delBtn { padding: 0 7px; font-size: 12px; line-height: 20px; flex: none; }
 .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
 input[type=text], input:not([type]), select, textarea {
   background: var(--bg); color: var(--text); border: 1px solid var(--border);

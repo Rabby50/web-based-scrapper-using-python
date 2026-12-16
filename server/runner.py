@@ -7,7 +7,7 @@ from datetime import datetime
 from playwright.async_api import async_playwright
 
 from .autoscrape import auto_scrape as detect_and_export
-from .config import MAX_PARALLEL, RUNS, SESSIONS
+from .config import MAX_PARALLEL, PROFILES, RUNS, SESSIONS
 from .control import RunCancelled, RunControl
 from .executor import Executor
 
@@ -25,6 +25,7 @@ DEFAULTS = {
     "proxy": None,
     "session": None,
     "save_session": False,
+    "profile": None,
     "record": {"video": False, "trace": False},
 }
 SAFE_NAME = re.compile(r"^[\w\- ]{1,60}$")
@@ -154,22 +155,41 @@ class Run:
                     raise ValueError("browser must be chromium, firefox or webkit")
 
                 async with async_playwright() as pw:
-                    browser = await getattr(pw, s["browser"]).launch(headless=self.headless)
                     opts = {"viewport": s["viewport"], "locale": s["locale"],
                             "timezone_id": s["timezone"]}
                     if s["proxy"]:
                         opts["proxy"] = s["proxy"]
                     sess_file = None
-                    if s["session"]:
-                        if not SAFE_NAME.match(s["session"]):
-                            raise ValueError("Invalid session name")
-                        sess_file = SESSIONS / f"{s['session']}.json"
-                        if sess_file.exists():
-                            opts["storage_state"] = str(sess_file)
-                    if s["record"]["video"]:
-                        opts["record_video_dir"] = str(self.dir / "video")
-
-                    context = await browser.new_context(**opts)
+                    browser = None
+                    profile_name = s.get("profile")
+                    if profile_name:
+                        # Persistent profile: a REAL browser profile under
+                        # data/profiles/<name>/ — cookies/history/cache accumulate
+                        # like your own Chrome, so the site sees an established
+                        # browser you logged into by hand (headed + human_pause),
+                        # not a fresh ephemeral bot context every run.
+                        # One run at a time per profile (Chromium locks the dir).
+                        if s["browser"] != "chromium":
+                            raise ValueError("profile requires browser=chromium")
+                        if not SAFE_NAME.match(str(profile_name)):
+                            raise ValueError("Invalid profile name")
+                        profile_dir = PROFILES / str(profile_name)
+                        profile_dir.mkdir(parents=True, exist_ok=True)
+                        if s["record"]["video"]:
+                            opts["record_video_dir"] = str(self.dir / "video")
+                        context = await pw.chromium.launch_persistent_context(
+                            str(profile_dir), headless=self.headless, **opts)
+                    else:
+                        browser = await getattr(pw, s["browser"]).launch(headless=self.headless)
+                        if s["session"]:
+                            if not SAFE_NAME.match(s["session"]):
+                                raise ValueError("Invalid session name")
+                            sess_file = SESSIONS / f"{s['session']}.json"
+                            if sess_file.exists():
+                                opts["storage_state"] = str(sess_file)
+                        if s["record"]["video"]:
+                            opts["record_video_dir"] = str(self.dir / "video")
+                        context = await browser.new_context(**opts)
                     context.set_default_timeout(s["timeout_ms"])
                     if s["block_resources"]:
                         blocked = set(s["block_resources"])
@@ -183,7 +203,7 @@ class Run:
                     if s["record"]["trace"]:
                         await context.tracing.start(screenshots=True, snapshots=True)
 
-                    self.page = await context.new_page()
+                    self.page = context.pages[0] if context.pages else await context.new_page()
                     if s["browser"] == "chromium":
                         await self.start_screencast()
                     try:
@@ -196,7 +216,8 @@ class Run:
                         if sess_file and s["save_session"]:
                             await context.storage_state(path=str(sess_file))
                         await context.close()
-                        await browser.close()
+                        if browser is not None:
+                            await browser.close()
         except asyncio.TimeoutError:
             final, error = "timeout", "Max run time exceeded"
         except (RunCancelled, asyncio.CancelledError):

@@ -6,8 +6,9 @@ DATA = BASE / "data"
 WORKFLOWS = DATA / "workflows"
 RUNS = DATA / "runs"
 SESSIONS = DATA / "sessions"
+PROFILES = DATA / "profiles"
 UI = BASE / "ui"
-for d in (WORKFLOWS, RUNS, SESSIONS):
+for d in (WORKFLOWS, RUNS, SESSIONS, PROFILES):
     d.mkdir(parents=True, exist_ok=True)
 
 MAX_PARALLEL = int(os.getenv("MAX_PARALLEL_BROWSERS", "2"))

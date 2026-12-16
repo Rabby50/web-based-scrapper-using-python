@@ -109,6 +109,7 @@ Put these in the `settings` object. Anything missing falls back to the default s
 | `proxy` | `null` | Route via a proxy (country-specific sites, corporate network). Format below | see §3.1 |
 | `session` | `null` | **Name of a saved login** in `data/sessions/`. Set it → run starts already logged in | `"facebook"`, `"myshop"` |
 | `save_session` | `false` | `true` → after the run, current login cookies are written back to `data/sessions/<session>.json`. Only useful together with `session` | `true` (login workflow), `false` (normal runs) |
+| `profile` | `null` | **Persistent real-browser profile** (§13): a named Chromium profile in `data/profiles/<name>/` whose cookies/history accumulate like your own Chrome. Log in by hand once (headed), later runs start logged in. Chromium only, one run at a time per profile | `"facebook"`, `"myshop"` |
 | `record.video` | `false` | Saves a `.webm` video of the run into the run folder (big files — debugging only) | `true` |
 | `record.trace` | `false` | Saves `trace.zip` (open in Playwright Trace Viewer for frame-by-frame debugging) | `true` |
 
@@ -857,6 +858,41 @@ In the UI: **Files** links download them; **Result preview** tables the first li
 
 For your first real Facebook harvest, copy §5.9 into a new workflow, set `page_url` to your own
 Page/profile, verify the three field selectors on that page (§6C), then run headed once before headless.
+
+---
+
+## 14. Why secured sites block automation — and the human way
+
+Sites don't block "scrapers" by magic; they score signals. The ones that matter most:
+
+| Signal the site sees | Headless fresh-context run (default) | Human-way setup (this tool) |
+|---|---|---|
+| `navigator.webdriver` / automation flags, `HeadlessChrome` UA | Present — instant tell | Headed mode in a real window looks like normal browsing |
+| Browser fingerprint gaps (no plugins, SwiftShader WebGL, odd window size, no fonts) | Headless Chromium fingerprints differently from a desktop Chrome | Same headed browser you use normally |
+| **No history**: brand-new profile, zero cookies/localStorage, first visit ever | Every run is a stranger | **`settings.profile`** persistent profile accumulates cookies/history over time like your own browser |
+| IP + rate: datacenter/VPN IP, dozens of requests/sec, perfect regularity | Flagged by rate/behaviour analysis | Home connection, human pacing: `wait_ms` pauses, small `limit`s, manual navigation between pages |
+| No mouse/keyboard entropy: teleports, instant fills | Behaviour scoring | You click/type in the live screen (`human_pause`); robot steps use `type` with `delay` where feel matters |
+| CDP/automation artifacts in page JS | Detectable by determined anti-bot scripts | Can't be fully hidden — which is why the strategy is *be* a genuine browser, not *look* like one |
+
+**The implemented human way — persistent profile:**
+
+```json
+"settings": { "browser": "chromium", "profile": "facebook" }
+```
+
+1. First run for that profile: **untick Headless**, workflow has `human_pause` right after `goto`.
+2. Log in by hand in the real window/live screen, solve any checkpoint, **Resume** to finish.
+3. Cookies etc. now live in `data/profiles/facebook/` (treat like `data/sessions/` — never share).
+   Later runs with the same `"profile"` start already logged in, with browsing history intact.
+   (Profile supersedes `session`/`save_session`; Chromium only; run one job per profile at a time.)
+
+**What is deliberately NOT implemented:** fingerprint spoofing ("stealth" plugins), CAPTCHA-solving, or
+credential automation. Those exist to deceive bot checks — they break constantly, risk account bans,
+and usually violate site terms. If a site still blocks a headed, persistent-profile, manually-logged-in
+session, respect that block: use the site's official API, or collect the data by hand and paste it in.
+
+**Deleting run history:** each item in **Recent runs** has a **✕** button (asks to confirm, then removes
+that run's folder/files). An actively running/paused run can't be deleted — **⏹ Stop** it first (server replies `409`).
 
 ---
 

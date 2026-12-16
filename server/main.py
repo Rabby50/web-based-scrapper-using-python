@@ -1,6 +1,7 @@
 import asyncio
 import json
 import re
+import shutil
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, WebSocket
@@ -103,6 +104,25 @@ async def resume(run_id: str):
 @app.post("/api/runs/{run_id}/cancel")
 async def cancel(run_id: str):
     get_run(run_id).cancel()
+    return {"ok": True}
+
+
+ACTIVE = ("queued", "running", "paused", "waiting_human")
+
+
+@app.delete("/api/runs/{run_id}")
+def delete_run(run_id: str):
+    """Remove a finished run's history (folder + live registry). Active runs: stop first."""
+    if not RUN_ID.match(run_id):
+        raise HTTPException(400, "Invalid run id")
+    run = LIVE.get(run_id)
+    if run and run.status in ACTIVE:
+        raise HTTPException(409, "Run is active — Stop it first, then delete")
+    d = RUNS / run_id
+    if not d.is_dir():
+        raise HTTPException(404, "Run not found")
+    LIVE.pop(run_id, None)
+    shutil.rmtree(d)
     return {"ok": True}
 
 

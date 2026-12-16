@@ -70,7 +70,26 @@ async function loadRuns() {
   const runs = await api("/api/runs");
   $("runList").replaceChildren(...runs.map((r) => {
     const li = document.createElement("li");
-    li.textContent = `${r.status} · ${r.workflow || "unsaved"} · ${r.id.slice(9, 15)}`;
+    const label = document.createElement("span");
+    label.textContent = `${r.status} · ${r.workflow || "unsaved"} · ${r.id.slice(9, 15)}`;
+    const del = document.createElement("button");
+    del.className = "delBtn"; del.textContent = "✕"; del.title = "Delete this run history";
+    del.onclick = async (e) => {
+      e.stopPropagation();
+      if (!confirm(`Delete run ${r.id} and all its files?`)) return;
+      try {
+        await api(`/api/runs/${r.id}`, { method: "DELETE" });
+        if (S.runId === r.id) {
+          if (S.ws) S.ws.close();
+          S.runId = null;
+          $("steps").replaceChildren(); $("files").replaceChildren();
+          $("preview").replaceChildren(); $("candRow").replaceChildren();
+          setStatus("idle");
+        }
+        loadRuns();
+      } catch (err) { showErr(err.message); }
+    };
+    li.append(label, del);
     li.title = r.id; li.onclick = () => connect(r.id);
     return li;
   }));
