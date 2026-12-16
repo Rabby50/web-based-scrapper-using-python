@@ -5,14 +5,25 @@ Flow it enables: the human clicks through buttons/menus in the live preview
 page" button, and the best structured list/table on that page is extracted to
 scraped.csv / scraped.xlsx. Read-only: page.evaluate only, never mutates DOM.
 
-Detection (injected JS, no dependencies):
+Detection (injected JS, no dependencies), across the main document, open
+shadow roots and same-origin iframes:
   1. Tables: thead headers (or first-row headers) + tbody rows.
   2. Repeated sibling groups: children of a parent sharing tag+class signature,
      >= 3 items. Fields = leaf elements inside each item (text, a[href], img[src]),
      kept if present in >= 40% of items. Scored by count, column coverage,
      uniqueness, text volume; nav/header/menu/footer parents penalised.
+  3. JSON-LD scripts (schema.org structured data): largest group of scalar objects.
+  4. Embedded app-state JSON (__NEXT_DATA__): largest array of scalar objects.
 Candidates are deduped and the top 5 returned; UI/REST caller picks by index
 (default 0 = best score).
+
+Accumulation: pressing Scrape again on the SAME block (e.g. after scrolling a
+virtualised/infinite list, or paging with Next) merges rows and de-duplicates,
+so a human can harvest more than one viewportful. Picking a different block
+(candidate chip) starts fresh. This captures only what the page legitimately
+renders for the human operator — login walls/CAPTCHAs are never bypassed;
+they are detected and reported (DIAG_JS) so the human solves them in the
+live screen (human_pause) instead.
 """
 import json
 
@@ -39,6 +50,52 @@ DETECT_JS = r"""
     return false;
   };
   const visible = el => { const r = el.getBoundingClientRect(); return r.width > 2 && r.height > 2; };
+
+  // Element universe: main DOM + open shadow roots + same-origin iframes.
+  // (Sites that block F12/Inspect still render all of this — we read the DOM
+  //  Playwright already has; cross-origin iframes are skipped by the try/catch.)
+  function collectFrom(rootEl, out) {
+    if (!rootEl || !rootEl.querySelectorAll) return;
+    rootEl.querySelectorAll('*').forEach(el => {
+      out.push(el);
+      if (el.shadowRoot) collectFrom(el.shadowRoot, out);
+      if (el.tagName === 'IFRAME') {
+        try { if (el.contentDocument) collectFrom(el.contentDocument.body || el.contentDocument, out); }
+        catch (e) { /* cross-origin: skip */ }
+      }
+    });
+  }
+  const universe = [];
+  if (document.body) collectFrom(document.body, universe);
+
+  // Largest group (>=3) of objects with >=2 scalar props anywhere in parsed JSON.
+  function scalarRowsFrom(value) {
+    const groups = {};
+    const visit = (v, depth) => {
+      if (depth > 6 || !v || typeof v !== 'object') return;
+      if (Array.isArray(v)) {
+        const objs = v.filter(x => x && typeof x === 'object' && !Array.isArray(x));
+        if (objs.length >= 3) {
+          const rows = objs.map(o => {
+            const r = {};
+            for (const [k, val] of Object.entries(o))
+              if (['string', 'number', 'boolean'].includes(typeof val)) r[k] = String(val).slice(0, 500);
+            return r;
+          }).filter(r => Object.keys(r).length >= 2);
+          if (rows.length >= 3) {
+            const key = Object.keys(rows[0]).sort().join(',');
+            if (!groups[key] || rows.length > groups[key].length) groups[key] = rows;
+          }
+        }
+        v.forEach(x => visit(x, depth + 1));
+        return;
+      }
+      for (const val of Object.values(v)) visit(val, depth + 1);
+    };
+    visit(value, 0);
+    const arr = Object.values(groups).sort((a, b) => b.length - a.length);
+    return arr[0] || null;
+  }
 
   function leafFields(item) {
     const fields = {}, order = [], used = {};
@@ -78,8 +135,8 @@ DETECT_JS = r"""
 
   const candidates = [];
 
-  // 1) Tables
-  document.querySelectorAll('table').forEach(tbl => {
+  // 1) Tables (incl. shadow/iframe tables via universe)
+  universe.filter(el => el.tagName === 'TABLE').forEach(tbl => {
     if (isBad(tbl) || !visible(tbl)) return;
     let header = [...tbl.querySelectorAll('thead th')].map(th => clean(th.innerText)).filter(Boolean);
     let rows = [...tbl.querySelectorAll('tbody tr')];
@@ -104,8 +161,9 @@ DETECT_JS = r"""
         columns: cols, rows: outRows, parent: 'table x' + outRows.length });
   });
 
-  // 2) Repeated sibling groups
-  document.querySelectorAll('body *').forEach(parent => {
+  // 2) Repeated sibling groups (incl. shadow/iframe parents via universe)
+  universe.forEach(parent => {
+    if (!parent.children) return;
     const kids = [...parent.children].filter(visible);
     if (kids.length < 3 || isBad(parent)) return;
     const groups = {};
@@ -142,6 +200,25 @@ DETECT_JS = r"""
     });
   });
 
+  // 3) JSON-LD structured data (schema.org) embedded in the page
+  document.querySelectorAll('script[type="application/ld+json"]').forEach(sc => {
+    try {
+      const rows = scalarRowsFrom(JSON.parse(sc.textContent));
+      if (rows) candidates.push({ source: 'json-ld', score: 90 + rows.length * 2 + Object.keys(rows[0]).length * 3,
+        columns: Object.keys(rows[0]).slice(0, MAX_COLS), rows: rows.slice(0, MAX_ROWS), parent: 'JSON-LD script x' + rows.length });
+    } catch (e) { /* malformed JSON-LD: skip */ }
+  });
+
+  // 4) Embedded app-state JSON (Next.js __NEXT_DATA__ and similar)
+  const nd = document.querySelector('script#__NEXT_DATA__');
+  if (nd) {
+    try {
+      const rows = scalarRowsFrom(JSON.parse(nd.textContent));
+      if (rows) candidates.push({ source: 'embedded-json', score: 85 + rows.length * 2 + Object.keys(rows[0]).length * 3,
+        columns: Object.keys(rows[0]).slice(0, MAX_COLS), rows: rows.slice(0, MAX_ROWS), parent: '__NEXT_DATA__ x' + rows.length });
+    } catch (e) { /* malformed: skip */ }
+  }
+
   candidates.sort((a, b) => b.score - a.score);
   const seen = new Set(), out = [];
   for (const c of candidates) {
@@ -154,6 +231,22 @@ DETECT_JS = r"""
   return out;
 }
 """.replace("MAX_COLS", str(MAX_COLS)).replace("MAX_ROWS", str(MAX_ROWS))
+
+# Why did detection find nothing? Distinguish login wall / bot-check page from
+# a genuinely unstructured page so the operator knows the fix (log in by hand
+# via human_pause, headed mode, scroll to load items) instead of guessing.
+DIAG_JS = r"""
+() => {
+  const t = (document.body ? document.body.innerText : '').slice(0, 4000).toLowerCase();
+  return {
+    title: document.title,
+    hasPassword: !!document.querySelector('input[type="password"]'),
+    hasCaptcha: !!document.querySelector('iframe[src*="captcha"],iframe[src*="recaptcha"],iframe[src*="hcaptcha"],iframe[src*="turnstile"]')
+      || /captcha|verify you are human|checking your browser|are you a robot|unusual traffic/.test(t),
+    looksBlank: t.trim().length < 50,
+  };
+}
+"""
 
 
 async def auto_scrape(run, candidate=None):
@@ -173,15 +266,50 @@ async def auto_scrape(run, candidate=None):
     except Exception as e:
         return await fail(f"Detection failed: {str(e).splitlines()[0][:200]}")
     if not cands:
-        return await fail("No structured list/table detected on this page. "
-                          "Scroll so the items are loaded, or build an extract_list workflow manually.")
+        hint = ("No structured list/table detected on this page. Scroll/click so the items are loaded, "
+                "then press Scrape again — or build an extract_list workflow manually.")
+        try:
+            d = await run.page.evaluate(DIAG_JS)
+            if d.get("hasCaptcha"):
+                hint = ("This looks like a bot-check/CAPTCHA page — the site is blocking automation here. "
+                        "Solve it by hand in the live screen (headed mode helps), then Scrape again. "
+                        "Smart Scrape never bypasses CAPTCHAs.")
+            elif d.get("hasPassword"):
+                hint = ("This looks like a login page. Log in by hand in the live screen "
+                        "(workflow human_pause + saved session), reach the data page, then Scrape.")
+            elif d.get("looksBlank"):
+                hint = ("Page appears blank/not loaded yet. Wait or scroll in the live screen, then Scrape again.")
+        except Exception:
+            pass
+        return await fail(hint)
 
     idx = candidate if isinstance(candidate, int) and 0 <= candidate < len(cands) else 0
     chosen = cands[idx]
-    rows, cols = chosen["rows"], chosen["columns"]
+    new_rows, cols = chosen["rows"], list(chosen["columns"])
+    source_tag = f"{chosen['source']}: {chosen['parent']}"
+
+    # Accumulation: same block scraped again (after scroll / Next page) merges
+    # and de-duplicates instead of overwriting — virtualised lists recycle DOM
+    # nodes, so one viewport is rarely the whole dataset.
+    rows, merged = new_rows, False
+    existing = run.results.get("scraped")
+    if (isinstance(existing, list) and existing
+            and run.results.get("scraped_source") == source_tag):
+        seen = {json.dumps(r, sort_keys=True, ensure_ascii=False) for r in existing}
+        rows = list(existing)
+        for r in new_rows:
+            key = json.dumps(r, sort_keys=True, ensure_ascii=False)
+            if key not in seen:
+                seen.add(key)
+                rows.append(r)
+        merged = True
+        for c in run.results.get("scraped_columns", []):
+            if c not in cols:
+                cols.insert(0, c)
+    new_count = (len(rows) - len(existing)) if merged else len(new_rows)
     run.results["scraped"] = rows
     run.results["scraped_columns"] = cols
-    run.results["scraped_source"] = f"{chosen['source']}: {chosen['parent']}"
+    run.results["scraped_source"] = source_tag
     (run.dir / "results.json").write_text(
         json.dumps(run.results, ensure_ascii=False, indent=2), encoding="utf-8")
     export_rows(rows, run.dir / "scraped.csv", "csv")
@@ -192,7 +320,8 @@ async def auto_scrape(run, candidate=None):
 
     payload = {
         "error": None, "source": chosen["source"], "candidate": idx,
-        "count": len(rows), "columns": cols, "preview": rows[:50],
+        "count": len(rows), "new_rows": new_count, "merged": merged,
+        "columns": cols, "preview": rows[:50],
         "candidates": [{"source": c["source"], "count": len(c["rows"]),
                         "columns": c["columns"], "parent": c["parent"], "score": c["score"]}
                        for c in cands],

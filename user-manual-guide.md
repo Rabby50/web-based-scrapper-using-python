@@ -656,12 +656,15 @@ then let the detector find the structured data for you.
    - **Tables** — header row + data rows.
    - **Repeated lists/cards** — sibling groups (≥3 items) sharing a shape; fields = text inside each item, link `href`s and image `src`s (made absolute). Truncated link text is healed from the `title` attribute when present.
    - Scoring prefers field-rich main-content groups (product cards, posts, rows) and penalises sidebar/navigation/link-only menus. Top 5 candidates are returned; if the wrong block was picked, click its **candidate chip** (`#2 list · 20 rows · …`) under the screen to re-scrape with that one.
+   - The scan covers the main document **plus open shadow DOM and same-origin iframes**, and also parses embedded structured data: `JSON-LD` scripts (schema.org) and `__NEXT_DATA__` app-state JSON — sites that hide data in those (instead of list HTML) are captured too.
 4. Results preview fills instantly; `scraped.csv` + `scraped.xlsx` are saved in the run folder (also in `results.json` under `scraped`). Caps: 500 rows × 20 columns per scrape.
+   **Accumulation for infinite/virtualised lists:** scroll (or click Next) and press **Scrape** again — if it's the same block, new rows are merged and de-duplicated instead of overwriting, so you can harvest well beyond one viewport. Picking a different candidate chip starts a fresh dataset.
 5. **⏵ Resume** continues the workflow after the pause (or **⏹ Stop** if the scrape was the whole job).
 
 Try it now: load **`smart-scrape-demo`** workflow → Run → on the books page press **Scrape this page** → 20 books in CSV/XLSX, zero selectors written. (Verified live: product card list scored top over the sidebar category menu.)
 
 > **Honest limits:** column names are heuristic (class names like `price_color`, duplicates like `a_href_2`, occasional button text like `Add to basket`). Smart Scrape is for *quick harvesting* of the page you're looking at. When you need exact clean columns, take the detected structure as a map and write an `extract_list` step (§5.5) — or click through once with Smart Scrape to learn what data exists, then automate that path properly.
+> **Blocked pages:** if detection finds nothing, the hint now tells you *why* — login wall, bot-check/CAPTCHA page, or not-loaded-yet. Smart Scrape deliberately does **not** bypass CAPTCHAs, logins, or paywalls: solve those by hand in the live screen (that's what `human_pause` is for), then scrape the page you can legitimately see. Sites may also block *headless* automation at the door — run headed (untick Headless) for such sites; your manual navigation is then indistinguishable from normal browsing, and the capture is read-only.
 
 ---
 

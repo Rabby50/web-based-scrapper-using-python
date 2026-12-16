@@ -124,7 +124,7 @@ function handle(m) {
 }
 function onScrape(m) {
   if (m.error) { $("hint").textContent = m.error; return; }
-  $("hint").textContent = `🔎 Scraped ${m.count} rows (${m.source}) → scraped.csv / scraped.xlsx saved. Press Resume to continue, or pick another candidate below.`;
+  $("hint").textContent = `🔎 Scraped ${m.count} rows total (${m.source}${m.merged ? `, +${m.new_rows ?? 0} new` : ""}) → scraped.csv / scraped.xlsx saved. Scroll/Next page & Scrape again to accumulate, Resume to continue, or pick another candidate below.`;
   renderPreviewRows(m.preview || []);
   renderFiles(m.files || []);
   renderCandChips(m);
