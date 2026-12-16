@@ -3,6 +3,7 @@ import json
 import re
 import secrets
 from datetime import datetime
+from urllib.parse import urlparse
 
 from playwright.async_api import async_playwright
 
@@ -26,6 +27,7 @@ DEFAULTS = {
     "session": None,
     "save_session": False,
     "profile": None,
+    "cdp_url": None,
     "record": {"video": False, "trace": False},
 }
 SAFE_NAME = re.compile(r"^[\w\- ]{1,60}$")
@@ -161,8 +163,25 @@ class Run:
                         opts["proxy"] = s["proxy"]
                     sess_file = None
                     browser = None
+                    attached = False
+                    cdp_url = s.get("cdp_url")
                     profile_name = s.get("profile")
-                    if profile_name:
+                    if cdp_url:
+                        # Attach to the USER'S OWN Chrome (started by them with
+                        # --remote-debugging-port, loopback only). This is their
+                        # real browser/profile/tab — no headless or webdriver
+                        # fingerprints — the most human setup there is. The user
+                        # navigates/logs in there; we only drive the open tab and
+                        # never close their browser/context on cleanup.
+                        u = urlparse(str(cdp_url))
+                        if u.scheme not in ("http", "https") or u.hostname not in ("127.0.0.1", "localhost", "::1"):
+                            raise ValueError("cdp_url must be a loopback URL like http://127.0.0.1:9222")
+                        if s["browser"] != "chromium":
+                            raise ValueError("cdp_url requires browser=chromium")
+                        browser = await pw.chromium.connect_over_cdp(str(cdp_url))
+                        attached = True
+                        context = browser.contexts[0] if browser.contexts else await browser.new_context()
+                    elif profile_name:
                         # Persistent profile: a REAL browser profile under
                         # data/profiles/<name>/ — cookies/history/cache accumulate
                         # like your own Chrome, so the site sees an established
@@ -190,20 +209,26 @@ class Run:
                         if s["record"]["video"]:
                             opts["record_video_dir"] = str(self.dir / "video")
                         context = await browser.new_context(**opts)
-                    context.set_default_timeout(s["timeout_ms"])
-                    if s["block_resources"]:
-                        blocked = set(s["block_resources"])
+                    if not attached:
+                        context.set_default_timeout(s["timeout_ms"])
+                        if s["block_resources"]:
+                            blocked = set(s["block_resources"])
 
-                        async def handler(route):
-                            if route.request.resource_type in blocked:
-                                await route.abort()
-                            else:
-                                await route.continue_()
-                        await context.route("**/*", handler)
-                    if s["record"]["trace"]:
-                        await context.tracing.start(screenshots=True, snapshots=True)
+                            async def handler(route):
+                                if route.request.resource_type in blocked:
+                                    await route.abort()
+                                else:
+                                    await route.continue_()
+                            await context.route("**/*", handler)
+                        if s["record"]["trace"]:
+                            await context.tracing.start(screenshots=True, snapshots=True)
 
-                    self.page = context.pages[0] if context.pages else await context.new_page()
+                    if attached:
+                        pages = [p for p in context.pages if p.url not in ("", "about:blank")]
+                        self.page = pages[0] if pages else (context.pages[0] if context.pages else await context.new_page())
+                        self.page.set_default_timeout(s["timeout_ms"])
+                    else:
+                        self.page = context.pages[0] if context.pages else await context.new_page()
                     if s["browser"] == "chromium":
                         await self.start_screencast()
                     try:
@@ -211,13 +236,14 @@ class Run:
                                                s["max_run_seconds"])
                         final = "success"
                     finally:
-                        if s["record"]["trace"]:
+                        if s["record"]["trace"] and not attached:
                             await context.tracing.stop(path=str(self.dir / "trace.zip"))
                         if sess_file and s["save_session"]:
                             await context.storage_state(path=str(sess_file))
-                        await context.close()
-                        if browser is not None:
-                            await browser.close()
+                        if not attached:  # never close the user's own browser/context
+                            await context.close()
+                            if browser is not None:
+                                await browser.close()
         except asyncio.TimeoutError:
             final, error = "timeout", "Max run time exceeded"
         except (RunCancelled, asyncio.CancelledError):

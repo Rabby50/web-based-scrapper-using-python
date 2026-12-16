@@ -243,6 +243,10 @@ DIAG_JS = r"""
     hasPassword: !!document.querySelector('input[type="password"]'),
     hasCaptcha: !!document.querySelector('iframe[src*="captcha"],iframe[src*="recaptcha"],iframe[src*="hcaptcha"],iframe[src*="turnstile"]')
       || /captcha|verify you are human|checking your browser|are you a robot|unusual traffic/.test(t),
+    // Site verification interstitials (e.g. Bengali "যাচাই সম্পন্ন করা যায়নি…
+    // অ্যাড ব্লকার বন্ধ করে আবার চেষ্টা করুন"): shown when the site's checks
+    // fail in headless/automation contexts — usually NOT an actual ad-blocker.
+    verifyText: /যাচাই|অ্যাড ব্লকার|ad ?blocker|verification (could not|failed)|could not be verified/.test(t),
     looksBlank: t.trim().length < 50,
   };
 }
@@ -270,7 +274,13 @@ async def auto_scrape(run, candidate=None):
                 "then press Scrape again — or build an extract_list workflow manually.")
         try:
             d = await run.page.evaluate(DIAG_JS)
-            if d.get("hasCaptcha"):
+            if d.get("verifyText"):
+                hint = ("এটা site-এর verification page ('যাচাই সম্পন্ন করা যায়নি… অ্যাড ব্লকার বন্ধ করুন')। "
+                        "আসল ad-blocker না থাকলেও headless/automation context-এ verification fail করলে site এই generic message দেখায়। "
+                        "Fix: (1) Headless untick করে headed চালান, (2) settings.profile (persistent profile) ব্যবহার করুন, "
+                        "(3) সবচেয়ে নির্ভরযোগ্য: নিজের Chrome --remote-debugging-port=9222 দিয়ে খুলে "
+                        "settings.cdp_url=\"http://127.0.0.1:9222\" দিন, verification tab-এ নিজে complete করুন, তারপর Scrape।")
+            elif d.get("hasCaptcha"):
                 hint = ("This looks like a bot-check/CAPTCHA page — the site is blocking automation here. "
                         "Solve it by hand in the live screen (headed mode helps), then Scrape again. "
                         "Smart Scrape never bypasses CAPTCHAs.")
@@ -281,6 +291,10 @@ async def auto_scrape(run, candidate=None):
                 hint = ("Page appears blank/not loaded yet. Wait or scroll in the live screen, then Scrape again.")
         except Exception:
             pass
+        blocked = run.config.get("settings", {}).get("block_resources") or []
+        if "script" in blocked:
+            hint += (" ⚠ আপনার settings.block_resources-এ 'script' আছে — এতে page/verification JS চলতে পারে না, "
+                     "'script' সরিয়ে দিন।")
         return await fail(hint)
 
     idx = candidate if isinstance(candidate, int) and 0 <= candidate < len(cands) else 0

@@ -886,6 +886,22 @@ Sites don't block "scrapers" by magic; they score signals. The ones that matter 
    Later runs with the same `"profile"` start already logged in, with browsing history intact.
    (Profile supersedes `session`/`save_session`; Chromium only; run one job per profile at a time.)
 
+**Most reliable for verification-walled sites — attach your OWN Chrome (`cdp_url`):**
+
+Some sites' verification (e.g. *"যাচাই সম্পন্ন করা যায়নি… অ্যাড ব্লকার বন্ধ করুন"* / "verification could not be completed") fails in **any** Playwright-launched browser — headless or headed — because the checks look for automation artefacts, not a real ad-blocker. The robust answer is not to disguise the robot, but to drive the browser you already own:
+
+1. Close any Chrome using your profile (Chromium allows one process per profile dir), then launch Chrome with a debugging port — PowerShell:
+   ```powershell
+   & "C:\Program Files\Google\Chrome\Application\chrome.exe" --remote-debugging-port=9222 --user-data-dir="C:\laragon\www\playwrite-scrapper\data\chrome-profile"
+   ```
+   (CMD: same line without `&`.)
+2. In **that** Chrome window, open the site, log in, and complete any verification **yourself** — it's your normal browser.
+3. In the workflow, set `"browser": "chromium", "cdp_url": "http://127.0.0.1:9222"` (loopback only — enforced). The run attaches to your Chrome, uses your open tab (`goto` navigates it), and on cleanup leaves your browser open.
+4. Navigate the final steps by hand if needed, press **🔎 Scrape this page**, then Resume/Stop as usual.
+   Close that Chrome window when done — port 9222 lets local programs drive it while it's open.
+
+Also check: `block_resources` must **not** contain `"script"` on such sites — blocking scripts breaks the site's own verification JS and produces exactly that "turn off your ad blocker" message. (Smart Scrape now warns you about both cases automatically.)
+
 **What is deliberately NOT implemented:** fingerprint spoofing ("stealth" plugins), CAPTCHA-solving, or
 credential automation. Those exist to deceive bot checks — they break constantly, risk account bans,
 and usually violate site terms. If a site still blocks a headed, persistent-profile, manually-logged-in
